@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Детектор бутылок v4.0 (Optimized)</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; background-color: #f0f2f5; }
+        .container { 
+            position: relative; 
+            width: 640px; 
+            height: 480px; 
+            border-radius: 10px; 
+            overflow: hidden; 
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+        video, canvas { 
+            position: absolute; 
+            top: 0; 
+            left: 0; 
+            width: 100%; 
+            height: 100%; 
+            transform: scaleX(-1); 
+        }
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.6);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            transition: opacity 0.5s ease;
+        }
+        #overlay-text { font-size: 24px; font-weight: bold; }
+        #loader { 
+            border: 8px solid #f3f3f3; 
+            border-top: 8px solid #5cb85c; 
+            border-radius: 50%; 
+            width: 60px; 
+            height: 60px; 
+            animation: spin 1s linear infinite; 
+            margin-top: 20px; 
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        #counter { 
+            margin-top: 20px; 
+            padding: 15px 30px; 
+            background-color: #5cb85c; 
+            color: white; 
+            font-size: 28px; 
+            font-weight: bold; 
+            border-radius: 50px; 
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2); 
+        }
+        .hidden { display: none; }
+        .faded-out { opacity: 0; pointer-events: none; }
+    </style>
+</head>
+<body>
+    <h1>Детектор бутылок</h1>
+    <div class="container">
+        <!-- Оверлей для статуса загрузки -->
+        <div id="overlay">
+            <div id="overlay-text">Запрос доступа к камере...</div>
+            <div id="loader"></div>
+        </div>
+        <video id="webcam" autoplay muted playsinline></video>
+        <canvas id="canvas"></canvas>
+    </div>
+    <div id="counter">Бутылок найдено: 0</div>
+
+    <!-- Подключаем TensorFlow.js и модель COCO-SSD -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+
+    <script>
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const overlay = document.getElementById('overlay');
+        const overlayText = document.getElementById('overlay-text');
+        const counter = document.getElementById('counter');
+
+        const CONFIDENCE_THRESHOLD = 0.5;
+        const TARGET_CLASS = 'bottle';
+        let model = null;
+
+        async function detectLoop() {
+            if (model) {
+                const predictions = await model.detect(video);
+                renderPredictions(predictions);
+            }
+            requestAnimationFrame(detectLoop);
+        }
+
+        function renderPredictions(predictions) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            let bottleCount = 0;
+
+            predictions.forEach(prediction => {
+                if (prediction.class === TARGET_CLASS && prediction.score > CONFIDENCE_THRESHOLD) {
+                    bottleCount++;
+                    const [x, y, width, height] = prediction.bbox;
+                    ctx.strokeStyle = '#5cb85c';
+                    ctx.lineWidth = 4;
+                    ctx.strokeRect(x, y, width, height);
+                    ctx.fillStyle = '#5cb85c';
+                    const text = `${prediction.class} ${(prediction.score * 100).toFixed(1)}%`;
+                    const textWidth = ctx.measureText(text).width;
+                    const textHeight = parseInt(ctx.font, 10);
+                    ctx.fillRect(x, y, textWidth + 8, textHeight + 8);
+                    ctx.fillStyle = '#FFFFFF';
+                    ctx.fillText(text, x + 4, y + textHeight + 2);
+                }
+            });
+            counter.textContent = `Бутылок найдено: ${bottleCount}`;
+        }
+
+        async function main() {
+            try {
+                // ШАГ 1: Сразу запрашиваем камеру и показываем видео
+                await navigator.mediaDevices.getUserMedia({ video: true })
+                    .then(stream => {
+                        video.srcObject = stream;
+                        video.addEventListener('loadedmetadata', () => {
+                            video.play();
+                            canvas.width = video.videoWidth;
+                            canvas.height = video.videoHeight;
+                        }, { once: true });
+                    });
+                
+                // ШАГ 2: Обновляем статус и начинаем загрузку легкой модели
+                overlayText.textContent = "Идет загрузка AI-модели...";
+                // ГЛАВНОЕ ИЗМЕНЕНИЕ: Загружаем lite_mobilenet_v2
+                model = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+                console.log("Облегченная модель успешно загружена.");
+
+                // ШАГ 3: Убираем оверлей и запускаем детекцию
+                overlay.classList.add('faded-out');
+                detectLoop();
+
+            } catch (error) {
+                console.error("Произошла ошибка:", error);
+                overlayText.textContent = "Ошибка! Проверьте консоль.";
+                document.getElementById('loader').style.borderTop = '8px solid #d9534f';
+            }
+        }
+
+        main();
+    </script>
+</body>
+</html>
